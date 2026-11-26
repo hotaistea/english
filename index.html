@@ -155,20 +155,36 @@ const topicPic=(w,label,small)=>{const t=TOPIC[w.t]||['#22242C','M12 3v18M3 12h1
 const fresh=()=>({v:1,name:'Амира',learned:0,studyDays:0,streak:0,best:0,freezes:0,lastDone:null,days:{},w:{},session:null,updatedAt:0});
 const norm=s=>{const f=fresh();if(!s||typeof s!=='object')return f;const o=Object.assign(f,s);if(typeof o.w!=='object'||!o.w)o.w={};if(typeof o.days!=='object'||!o.days)o.days={};o.learned=Math.max(0,Math.min(W.length,+o.learned||0));return o};
 let S=fresh(),C={};
+let lsOK=false;try{localStorage.setItem('__t','1');localStorage.removeItem('__t');lsOK=true}catch(e){}
 try{S=norm(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+const IAB=/Telegram|Instagram|FBAN|FBAV|Line\/|VKClient|TikTok|musical_ly|; wv\)/i.test(navigator.userAgent);
+let idb=null;
+function idbOpen(){return new Promise(res=>{try{const r=indexedDB.open('slovo-a2',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}})}
+function idbPut(k,v){if(!idb)return;try{idb.transaction('kv','readwrite').objectStore('kv').put(v,k)}catch(e){}}
+function idbGet(k){return new Promise(res=>{if(!idb)return res(null);try{const r=idb.transaction('kv').objectStore('kv').get(k);r.onsuccess=()=>res(r.result||null);r.onerror=()=>res(null)}catch(e){res(null)}})}
+async function initLocal(){
+ try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{})}catch(e){}
+ idb=await idbOpen();if(!idb)return;
+ const [st,ct]=await Promise.all([idbGet(KEY),idbGet(CKEY)]);
+ if(st&&(+st.updatedAt||0)>(S.updatedAt||0)){S=norm(st);try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){};if(view!=='session'){checkStreak();render()}}
+ else if(S.updatedAt)idbPut(KEY,JSON.parse(JSON.stringify(S)));
+ if(ct&&typeof ct==='object'){for(const k in ct)if(!C[k])C[k]=ct[k]}
+}
 try{C=JSON.parse(localStorage.getItem(CKEY))||{}}catch(e){C={}}
-let view='home',fb=null,typed='',built=[],dictQ='',modal=null,saveState='local',pendingRemote=null;
+let copied=false,codeMsg=null;let view='home',fb=null,typed='',built=[],dictQ='',modal=null,saveState='local',pendingRemote=null;
 
 /* ---------- autosave: browser + cloud ---------- */
 const cloud={ref:null,cref:null,busy:false,dirty:false,cbusy:false,cdirty:false,t:0,ct:0};
 function save(){
  S.updatedAt=Date.now();S.dev=DEV;
  try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}
+ idbPut(KEY,JSON.parse(JSON.stringify(S)));
  if(cloud.ref){clearTimeout(cloud.t);cloud.t=setTimeout(push,700)}
  paintSave();
 }
 function saveC(){
  try{localStorage.setItem(CKEY,JSON.stringify(C))}catch(e){}
+ idbPut(CKEY,JSON.parse(JSON.stringify(C)));
  if(cloud.cref){clearTimeout(cloud.ct);cloud.ct=setTimeout(pushC,1200)}
 }
 async function push(){
@@ -183,7 +199,7 @@ async function pushC(){
  cloud.cbusy=true;try{await cloud.cref.set({c:JSON.parse(JSON.stringify(C))})}catch(e){}
  cloud.cbusy=false;if(cloud.cdirty){cloud.cdirty=false;pushC()}
 }
-function paintSave(){const el=$('#save');if(!el)return;const m={local:['#A3A8B3','Сохранено на устройстве'],saving:['#7DB8FF','Сохраняю…'],cloud:['#8BE0A0','Сохранено в облаке'],retry:['#FF9C9C','Нет связи — сохранено на устройстве']}[saveState]||['#A3A8B3','Сохранено'];el.innerHTML=`<i style="background:${m[0]}"></i>${m[1]}`}
+function paintSave(){const el=$('#save');if(!el)return;const m={local:[lsOK||idb?'#8BE0A0':'#FF9C9C',lsOK||idb?'Сохранено в этом браузере':'Этот браузер не сохраняет прогресс'],saving:['#7DB8FF','Сохраняю…'],cloud:['#8BE0A0','Сохранено в облаке'],retry:['#FF9C9C','Нет связи — сохранено на устройстве']}[saveState]||['#A3A8B3','Сохранено'];el.innerHTML=`<i style="background:${m[0]}"></i>${m[1]}`}
 async function initCloud(){
  try{
   if(!window.claude||!window.claude.use)return;
@@ -208,6 +224,8 @@ async function initCloud(){
  }catch(e){saveState='local';paintSave()}
 }
 
+function progCode(){return 'SLOVO1.'+btoa(unescape(encodeURIComponent(JSON.stringify({s:S,c:C}))))}
+function restoreCode(v){try{v=String(v||'').trim();if(!v.startsWith('SLOVO1.'))return {ok:false,t:'Это не код прогресса'};const o=JSON.parse(decodeURIComponent(escape(atob(v.slice(7)))));if(!o||!o.s||typeof o.s!=='object')return {ok:false,t:'Код повреждён'};S=norm(o.s);if(o.c&&typeof o.c==='object')C=o.c;saveC();save();checkStreak();return {ok:true,t:(n=>'Готово! Прогресс восстановлен: '+n+' '+plural(n,'слово','слова','слов')+'.')(Object.keys(S.w).length)}}catch(e){return {ok:false,t:'Код не подошёл — скопируй его целиком'}}}
 /* ---------- streak ---------- */
 function checkStreak(){
  const t=today();if(!S.lastDone)return;const gap=diffD(S.lastDone,t);if(gap<=1)return;
@@ -361,6 +379,7 @@ function vHome(){
  if(done&&!resume)hero=`<div class="hero" style="background:var(--gbg);color:var(--ink)"><span style="font-weight:800;font-size:18px">План закрыт, ты красотка</span><span class="sm">Огонёк горит до завтра 23:59. Можешь ещё затащить тесты или добить сложные слова.</span></div>`;
  else hero=`<button class="hero" data-act="start"><div class="row sp"><span style="font-weight:800;font-size:18px">${resume?'Го доучим':newToday?'Новые слова':'Повторение'}</span><span style="font-weight:800;font-size:18px">${newToday?`${newToday} ${plural(newToday,'слово','слова','слов')}`:''}</span></div><div class="bar"><i style="width:${Math.max(4,prog)}%"></i></div><div class="row sp"><span class="sm" style="font-weight:600">${due?`+ ${due} на повторение`:'≈ '+Math.max(3,newToday*3)+' минут'}</span><span class="go">${resume?'Го дальше':'Погнали'}</span></div></button>`;
  return `${hdr()}
+ ${(!lsOK||IAB)&&!cloud.ref?`<div class="card col" style="background:var(--rbg);gap:6px"><b style="color:var(--red)">${IAB?'Ты во встроенном браузере приложения':'Браузер не сохраняет прогресс'}</b><span class="sm" style="color:#E6CFD2">${IAB?'Telegram, Instagram и другие приложения часто стирают данные сайтов. Открой ссылку в Safari или Chrome (меню «…» → «Открыть в браузере»), чтобы прогресс не терялся.':'Похоже, включён режим инкогнито или запрещены данные сайтов. Открой сайт в обычной вкладке.'}</span></div>`:''}
  <div class="card col" style="gap:10px"><div class="row sp"><span style="font-weight:700">Стрик: ${liveStreak()} ${plural(liveStreak(),'день','дня','дней')}</span><span class="xs mut">${S.freezes?`${S.freezes} ${plural(S.freezes,'заморозка','заморозки','заморозок')} в запасе`:'заморозка — за 7 дней без пропусков'}</span></div><div class="week">${weekStrip()}</div></div>
  <div class="col" style="gap:2px"><h2>Что по плану сегодня</h2><span class="sm mut">Неделя ${weekNo()} · ${n} ${plural(n,'новое слово','новых слова','новых слов')} в день</span></div>
  ${hero}
@@ -472,7 +491,11 @@ function vStats(){
 function vModal(){
  if(!modal)return '';
  return `<div class="modal" data-act="close"><div role="dialog" aria-modal="true" aria-labelledby="mt" data-stop="1"><h2 id="mt">Настройки</h2><label class="sm mut" for="nm">Имя</label><input id="nm" class="search" value="${esc(S.name)}" maxlength="30">
- <span class="save" id="save"></span><span class="xs mut">Прогресс сохраняется после каждого ответа: на устройстве и в облаке аккаунта, поэтому на телефоне и iPad он общий.</span>
+ <span class="save" id="save"></span><span class="xs mut">${cloud.ref?'Прогресс сохраняется после каждого ответа: в браузере и в облаке аккаунта Claude — на телефоне и iPad он общий.':'Прогресс сохраняется после каждого ответа в этом браузере. На другом устройстве — перенеси его кодом ниже.'}</span>
+ <b style="margin-top:4px">Перенос прогресса</b><span class="xs mut">Скопируй код и сохрани в заметках. На другом устройстве или в другом браузере вставь его сюда и нажми «Восстановить».</span>
+ <button class="btn gh" data-act="copycode">${copied?'Код скопирован':'Скопировать код прогресса'}</button>
+ <label class="xs mut" for="code">Вставь код</label><textarea id="code" class="inp" rows="3" placeholder="Код прогресса"></textarea>
+ <button class="btn gh" data-act="loadcode">Восстановить из кода</button>${codeMsg?`<span class="sm" style="color:${codeMsg.ok?'var(--grn)':'var(--red)'}">${esc(codeMsg.t)}</span>`:''}
  ${modal==='reset2'?`<button class="btn" data-act="reset" style="background:var(--red)">Точно стереть весь прогресс</button>`:`<button class="btn gh" data-act="reset1">Сбросить прогресс</button>`}
  <span class="xs mut">Иллюстрации: Streamline (CC BY 4.0) и Microsoft Fluent Emoji (MIT).</span><button class="btn" data-act="close">Готово</button></div></div>`;
 }
@@ -513,6 +536,8 @@ document.addEventListener('click',e=>{
  if(a==='settings'){modal='set';render();return}
  if(a==='close'){if(el.classList.contains('modal')&&e.target.closest('[data-stop]'))return;modal=null;render();return}
  if(a==='reset1'){modal='reset2';render();return}
+ if(a==='copycode'){const code=progCode();const done=()=>{copied=true;render()};try{navigator.clipboard.writeText(code).then(done,()=>{const t=$('#code');if(t){t.value=code;t.select()}codeMsg={ok:true,t:'Не удалось скопировать автоматически — код вставлен в поле, скопируй его вручную.'};render();const t2=$('#code');if(t2){t2.value=code;t2.select()}})}catch(e){codeMsg={ok:false,t:'Копирование недоступно'};render()}return}
+ if(a==='loadcode'){const t=$('#code');const r=restoreCode(t?t.value:'');codeMsg=r;render();return}
  if(a==='reset'){const nm=S.name;S=fresh();S.name=nm;modal=null;view='home';save();render();return}
 });
 document.addEventListener('submit',e=>{if(e.target.id!=='tf')return;e.preventDefault();const it=cur();const v=$('#ans').value;typed=v;const t=effType(it);checkTyped(it.id,v)});
@@ -525,7 +550,8 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkStreak();if(view!=='session')render()}});
 
-checkStreak();render();setTimeout(()=>{initCloud();initVoice()},0);
+checkStreak();render();setTimeout(()=>{initLocal();initCloud();initVoice()},0);
+window.addEventListener('pagehide',()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}});
 }
 </script>
 </body>
